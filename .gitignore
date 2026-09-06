@@ -1,1 +1,4 @@
 bitboard.py
+__pycache__/
+gg_player/eval.dat
+player.zip

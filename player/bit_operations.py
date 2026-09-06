@@ -2,6 +2,7 @@ import time
 from typing import Literal
 
 
+# functions to create test boards
 def get_longest_in_col(board: list[list]):
     cols = len(board[0])
     col_lengths = [0] * cols
@@ -46,7 +47,7 @@ def generate_board(n_rows, n_cols) -> list[list[int]]:
 
 FULL_MASK = (1 << 64) - 1  # make sure hashes are in n bits
 NOT_LEFT_COL_MASK = 0xfefefefefefefefe  # everything 1s but left-most column 0s
-NOT_RIGHT_COL_MASK = 0x7f7f7f7f7f7f7f7f
+NOT_RIGHT_COL_MASK = 0x7f7f7f7f7f7f7f7f  # everything 1s but right-most column 0s
 
 directions = [
     (1, 'L', NOT_RIGHT_COL_MASK),  # masks so that when a bit travels from the left column instantly to the right, it gets masked out on the right
@@ -73,7 +74,7 @@ def print_bits(bits: int):
 # A 'static' class to make it clear when bit operations are being used in the main search code.
 class Bit():
     @staticmethod
-    def bit_difference(my_bitboard: int, opp_bitboard: int) -> int:
+    def count_difference(my_bitboard: int, opp_bitboard: int) -> int:
         '''Get the difference of bit counts of the players bitboards (= the final score)'''
         return my_bitboard.bit_count() - opp_bitboard.bit_count()
 
@@ -88,6 +89,25 @@ class Bit():
         row_index = bit_index // 8
         col_index = bit_index % 8
         return row_index, col_index  # from top-left
+    
+    @staticmethod
+    def count_empties(my_bitboard: int, opp_bitboard: int) -> int:
+        return 64 - (my_bitboard | opp_bitboard).bit_count()
+    
+    @staticmethod
+    def lowest_bit(bitboard: int) -> int:
+        return bitboard & -bitboard
+
+    @staticmethod
+    def color_at(my_bitboard: int, opp_bitboard: int, position_bit: int) -> Literal[0, 1, 2]:
+        # current player
+        if my_bitboard & position_bit:
+            return 0
+        # opponent
+        if opp_bitboard & position_bit:
+            return 1
+        # empty
+        return 2
 
     @staticmethod
     def from_array(board: list[list[int]], player: int) -> tuple[int, int]:
@@ -106,6 +126,22 @@ class Bit():
                     bits_opponent |= position_bit
                     
         return mask(bits_player), mask(bits_opponent)
+    
+    @staticmethod
+    def to_array(bitboard0: int, bitboard1: int, to_play=None):
+        board = [[(0 if to_play is not None else -1) for _ in range(8)] for _ in range(8)]
+        while bitboard0:  # loop through all stones
+            b = bitboard0 & -bitboard0
+            bitboard0 ^= b
+            r, c = Bit.bit_to_position(b)
+            board[r][c] = 1 if to_play == 0 else -1 if to_play == 1 else 0
+
+        while bitboard1:  # loop through all stones
+            b = bitboard1 & -bitboard1
+            bitboard1 ^= b
+            r, c = Bit.bit_to_position(b)
+            board[r][c] = -1 if to_play == 0 else 1 if to_play == 1 else 1
+        return board
 
     @staticmethod
     def shift(bits: int, direction: tuple[int, Literal['L', 'R'], int]):
@@ -157,7 +193,7 @@ class Bit():
 
 if __name__ == '__main__':
     board = generate_board(8, 8)
-    bits0, bits1 = Bit.bitboards_from_board(board)
+    bits0, bits1 = Bit.from_array(board)
 
     m = Bit.moves(bits0, bits1)
     m_count = m.bit_count()

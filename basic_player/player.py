@@ -5,7 +5,7 @@ from bit_operations import Bit
 from time_manager import Timeout, calculate_deadline, check_time
 from zobrist import Zobrist
 
-from constants import INF, WEIGHTS_LIST
+from constants import INF, FLAT_WEIGHTS
 
 CORNERS_BITS = (
     Bit.position_to_bit(0, 0) | Bit.position_to_bit(0, 7) |
@@ -13,16 +13,15 @@ CORNERS_BITS = (
 )
 
 class MyPlayer(PlayerSkeleton):
-    '''
-    A/B search with iterative deepening, bitboards.
-    '''
-    def __init__(self, my_color, opponent_color):
+    '''GG. A/B negamax with iterative deepening, bitboards, zobrist hashing.'''
+    def __init__(self, my_color, opponent_color):  # initiated in the game loop using 0 and 1 or 1 and 0
         super().__init__(my_color, opponent_color)
         self.zobrist = Zobrist()
         self.max_depth = 64
         self.timeout_s = 1.0
         self.buffer_s = 0.1
 
+    # This method gets called by the game loop
     def select_move(self, board):
         '''Select a move using iterative deepening'''
         self.deadline, self.node_count = calculate_deadline(self.timeout_s), 0
@@ -33,7 +32,7 @@ class MyPlayer(PlayerSkeleton):
         my_bitboard, opp_bitboard = Bit.from_array(board, self.my_color)
         last_move, last_depth = None, None
 
-        for depth in range(self.max_depth):
+        for depth in range(1, self.max_depth + 1):
             try:
                 _score, move = self.search(depth, self.my_color, my_bitboard, opp_bitboard, -INF, INF, previous_move=last_move)
                 last_move, last_depth = move, depth
@@ -94,25 +93,27 @@ class MyPlayer(PlayerSkeleton):
         return None, None, alpha, beta
     
     def handle_cutoff(self, depth: int, player: int, my_bitboard: int, opp_bitboard: int, alpha: int, beta: int, my_moves: int) -> Tuple[bool, int]:
-        if depth == 0 or my_moves == 0:  # depth is 0 or bitboard of moves is empty (no moves available)
+        # check for game end
+        opp_moves = Bit.moves(opp_bitboard, my_bitboard)
+        if my_moves == 0 and opp_moves == 0:
             should_cutoff = True
-            opp_moves = Bit.moves(opp_bitboard, my_bitboard)
-            # Current player still has moves left, however depth is 0
-            if my_moves != 0:
-                evaluation = self.heuristic(my_bitboard, opp_bitboard, my_moves, opp_moves)
-                return should_cutoff, evaluation
-            
-            # Current player has no moves left, however the opponent does -> pass
-            if opp_moves != 0:
-                opp_score, _ = self.search(depth - 1, 1 - player, opp_bitboard, my_bitboard, alpha=-beta, beta=-alpha)
-                evaluation = -opp_score  # <-- = this player's score
-                return should_cutoff, evaluation
-            
-            # Neither player has any moves left -> game end
             evaluation = self.final_eval(my_bitboard, opp_bitboard)
             return should_cutoff, evaluation
-        else:
-            return False, None
+
+        # check for depth reached
+        if depth == 0:
+            should_cutoff = True
+            evaluation = self.heuristic(my_bitboard, opp_bitboard, my_moves, opp_moves)
+            return should_cutoff, evaluation
+
+        # check for pass - no moves but depth != 0
+        if my_moves == 0:
+            should_cutoff = True
+            opp_score, _ = self.search(depth - 1, 1 - player, opp_bitboard, my_bitboard, alpha=-beta, beta=-alpha)
+            evaluation = -opp_score 
+            return should_cutoff, evaluation
+
+        return False, None
 
     def search(self, depth: int, player: Literal[0, 1], my_bitboard: int, opp_bitboard: int, alpha: int, beta: int, previous_move: int = None) -> Tuple[int, int]:
         '''Execute a negamax A/B search to the specified depth.'''
@@ -161,25 +162,62 @@ class MyPlayer(PlayerSkeleton):
     
     def final_eval(self, my_bitboard: int, opp_bitboard: int) -> int:
         '''Board evaluation for game end - pure difference of the amount of stones owned.'''
-        return Bit.bit_difference(my_bitboard, opp_bitboard)
+        return Bit.count_difference(my_bitboard, opp_bitboard)
 
     def heuristic(self, my_bitboard: int, opp_bitboard: int, my_moves: int, opp_moves: int) -> int:
-        s = 0
+        score = 0
+        full_bitboard = my_bitboard | opp_bitboard
+        taken_count = full_bitboard.bit_count()
+        empty_count = 64 - taken_count
+        rounds_played = taken_count - 4
+
+        # add & subtract scores weighted scores
         bb = my_bitboard
-        while bb:
+        while bb:  # loop through all stones
             b = bb & -bb
-            s += WEIGHTS_LIST[b.bit_length() - 1]
+            score += FLAT_WEIGHTS[b.bit_length() - 1]
             bb ^= b
         bb = opp_bitboard
         while bb:
             b = bb & -bb
-            s -= WEIGHTS_LIST[b.bit_length() - 1]
+            score -= FLAT_WEIGHTS[b.bit_length() - 1]
             bb ^= b
 
-        empties = 64 - (my_bitboard | opp_bitboard).bit_count()
+        # if rounds_played <= 40:
+        #     score -= Bit.count_difference(my_bitboard, opp_bitboard) * 3
 
-        s += (Bit.bit_difference(my_moves, opp_moves)) * 5  # TODO: adjust higher?
+        # if 20 <= rounds_played <= 40:
+        #     score += (Bit.count_difference(my_moves, opp_moves)) * 5  # TODO: adjust higher?
 
-        if empties <= 14:  # TODO: probably better to lower this?
-            s += (self.final_eval(my_bitboard, opp_bitboard)) * 10  # TODO: lower this constant?
-        return s
+        # TODO: parity - of the number of empty regions, we want as many of them as possible to have an odd amount of empties
+        # if empty_count <= 20:
+        #     odd = empty_count % 2 != 0
+        #     parity_score = round(50 * 20 / max(1, empty_count))
+        #     if odd:
+        #         score += parity_score
+        #     if not odd:
+        #         score -= parity_score
+
+        score += (Bit.count_difference(my_moves, opp_moves)) * 5  # TODO: adjust higher?
+
+        if empty_count <= 14:  # TODO: probably better to lower this?
+            score += (self.final_eval(my_bitboard, opp_bitboard)) * 10  # TODO: lower this constant?
+        return score
+
+
+if __name__ == '__main__':
+    player = MyPlayer(0, 1)
+    
+    board = [
+        [ 0,  0,  0,  0,  0,  0,  0,  0],
+        [-1, -1,  1,  0,  1,  0,  1,  1],
+        [-1, -1,  1,  1,  0,  1,  0,  1],
+        [-1,  1,  1,  0,  1,  0,  1,  1],
+        [-1,  1,  1,  0,  1,  1, -1,  1],
+        [-1,  1,  0,  1,  1, -1, -1, -1],
+        [ 1,  1,  1,  1, -1, -1, -1, -1],
+        [ 0, -1, -1, -1, -1, -1, -1, -1]
+    ]
+
+    move = player.select_move(board)
+    print(move)
